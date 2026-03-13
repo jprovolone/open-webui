@@ -120,8 +120,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.FULL_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=registry,ref=${{ steps.cache-meta.outputs.tags }}
-          cache-to: type=registry,ref=${{ steps.cache-meta.outputs.tags }},mode=max
+          # cache-from: type=registry,ref=${{ steps.cache-meta.outputs.tags }}
+          # cache-to: type=registry,ref=${{ steps.cache-meta.outputs.tags }},mode=max
           sbom: true
           build-args: |
             BUILD_HASH=${{ github.sha }}
@@ -226,8 +226,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.FULL_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=registry,ref=${{ steps.cache-meta.outputs.tags }}
-          cache-to: type=registry,ref=${{ steps.cache-meta.outputs.tags }},mode=max
+          # cache-from: type=registry,ref=${{ steps.cache-meta.outputs.tags }}
+          # cache-to: type=registry,ref=${{ steps.cache-meta.outputs.tags }},mode=max
           sbom: true
           build-args: |
             BUILD_HASH=${{ github.sha }}
