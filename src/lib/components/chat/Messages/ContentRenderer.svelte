@@ -26,6 +26,7 @@
 	export let done = true;
 	export let model = null;
 	export let sources = null;
+	export let outputItems = [];
 
 	export let save = false;
 	export let preview = false;
@@ -168,6 +169,7 @@
 		{editCodeBlock}
 		{topPadding}
 		{sourceIds}
+		{outputItems}
 		{onSourceClick}
 		{onTaskClick}
 		{onSave}

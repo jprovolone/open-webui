@@ -25,10 +25,14 @@
 		name?: string;
 		arguments?: string;
 		result?: string;
+		result_truncated?: string;
+		result_length?: string;
 		files?: string;
 		embeds?: string;
 		done?: string;
 	} = {};
+
+	export let outputItems: any[] = [];
 
 	export let open = false;
 	export let className = '';
@@ -75,15 +79,42 @@
 		}
 	}
 
+	function getFullResultFromOutput(callId: string, items: any[]): string | null {
+		if (!callId || !Array.isArray(items) || items.length === 0) {
+			return null;
+		}
+
+		for (let idx = items.length - 1; idx >= 0; idx--) {
+			const item = items[idx];
+			if (item?.type === 'function_call_output' && item?.call_id === callId) {
+				let text = '';
+				for (const outputPart of item?.output ?? []) {
+					if ('text' in (outputPart ?? {})) {
+						const partText = outputPart?.text;
+						text += typeof partText === 'string' ? partText : String(partText ?? '');
+					}
+				}
+				return text || null;
+			}
+		}
+
+		return null;
+	}
+
 	$: args = decode(attributes?.arguments ?? '');
 	$: result = decode(attributes?.result ?? '');
 	$: files = parseJSONString(decode(attributes?.files ?? ''));
 	$: embeds = parseJSONString(decode(attributes?.embeds ?? ''));
+	$: resultTruncated = attributes?.result_truncated === 'true';
+	$: resultLength = Number(attributes?.result_length ?? 0);
 	$: isDone = attributes?.done === 'true';
 	$: isExecuting = attributes?.done && attributes?.done !== 'true';
 
+	$: fullResult =
+		expandedResult && isDone ? getFullResultFromOutput(attributes?.id ?? '', outputItems) : null;
+	$: effectiveResult = fullResult ?? result;
 	$: parsedArgs = parseArguments(args);
-	$: parsedResult = parseJSONString(result);
+	$: parsedResult = open ? parseJSONString(effectiveResult) : effectiveResult;
 </script>
 
 <div {id} class={className}>
@@ -207,7 +238,7 @@
 					{/if}
 
 					<!-- Output -->
-					{#if isDone && result}
+					{#if isDone && (result || fullResult)}
 						<div>
 							<div
 								class="text-[10px] uppercase tracking-wider font-medium text-gray-400 dark:text-gray-500 mb-1.5 px-1"
@@ -222,12 +253,14 @@
 									/>
 								{:else}
 									{@const resultStr = String(parsedResult)}
-									{@const isTruncated = resultStr.length > RESULT_PREVIEW_LIMIT && !expandedResult}
+									{@const hasPreviewOnly =
+										!expandedResult && (resultTruncated || resultStr.length > RESULT_PREVIEW_LIMIT)}
+									{@const previewText = hasPreviewOnly
+										? resultStr.slice(0, RESULT_PREVIEW_LIMIT)
+										: resultStr}
 									<pre
-										class="text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words font-mono">{isTruncated
-											? resultStr.slice(0, RESULT_PREVIEW_LIMIT)
-											: resultStr}</pre>
-									{#if isTruncated}
+										class="text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words font-mono">{previewText}</pre>
+									{#if hasPreviewOnly}
 										<button
 											class="mt-1 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 											on:click|stopPropagation={() => {
@@ -235,7 +268,7 @@
 											}}
 										>
 											{$i18n.t('Show all ({{COUNT}} characters)', {
-												COUNT: resultStr.length.toLocaleString()
+												COUNT: (resultLength || resultStr.length).toLocaleString()
 											})}
 										</button>
 									{/if}

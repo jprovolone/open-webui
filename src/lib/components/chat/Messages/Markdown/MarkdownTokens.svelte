@@ -31,6 +31,7 @@
 	export let top = true;
 	export let attributes = {};
 	export let sourceIds = [];
+	export let outputItems = [];
 
 	export let done = true;
 
@@ -277,6 +278,7 @@
 					{editCodeBlock}
 					{onTaskClick}
 					{sourceIds}
+					{outputItems}
 					{onSourceClick}
 				/>
 			</blockquote>
@@ -312,6 +314,7 @@
 							{editCodeBlock}
 							{onTaskClick}
 							{sourceIds}
+							{outputItems}
 							{onSourceClick}
 						/>
 					</li>
@@ -347,6 +350,7 @@
 									{editCodeBlock}
 									{onTaskClick}
 									{sourceIds}
+									{outputItems}
 									{onSourceClick}
 								/>
 							</div>
@@ -359,6 +363,7 @@
 								{editCodeBlock}
 								{onTaskClick}
 								{sourceIds}
+								{outputItems}
 								{onSourceClick}
 							/>
 						{/if}
@@ -380,6 +385,7 @@
 						<ToolCallDisplay
 							id={`${id}-${tokenIdx}-${detailIdx}-tc`}
 							attributes={detailToken.attributes}
+							{outputItems}
 							open={false}
 							className="w-full space-y-1"
 						/>
@@ -401,6 +407,7 @@
 									{editCodeBlock}
 									{onTaskClick}
 									{sourceIds}
+									{outputItems}
 									{onSourceClick}
 								/>
 							</div>
@@ -427,6 +434,7 @@
 			<ToolCallDisplay
 				id={`${id}-${tokenIdx}-tc`}
 				attributes={token.attributes}
+				{outputItems}
 				open={false}
 				className="w-full space-y-1"
 			/>
@@ -448,6 +456,7 @@
 						{editCodeBlock}
 						{onTaskClick}
 						{sourceIds}
+						{outputItems}
 						{onSourceClick}
 					/>
 				</div>

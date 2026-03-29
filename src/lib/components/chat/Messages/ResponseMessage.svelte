@@ -112,6 +112,10 @@
 			usage?: unknown;
 		};
 		annotation?: { type: string; rating: number };
+		feedbackId?: string;
+		usage?: unknown;
+		output?: any[];
+		embeds?: string[];
 	}
 
 	export let chatId = '';
@@ -127,7 +131,19 @@
 			// Avoids 2x O(n) JSON.stringify calls that are always true during streaming anyway
 			if (message.content !== source.content || message.done !== source.done) {
 				message = structuredClone(source);
-			} else if (JSON.stringify(message) !== JSON.stringify(source)) {
+			} else if (
+				message.error !== source.error ||
+				message.usage !== source.usage ||
+				message.sources !== source.sources ||
+				message.status !== source.status ||
+				message.statusHistory !== source.statusHistory ||
+				message.annotation !== source.annotation ||
+				message.feedbackId !== source.feedbackId ||
+				message.output !== source.output ||
+				message.code_executions !== source.code_executions ||
+				message.files !== source.files ||
+				message.embeds !== source.embeds
+			) {
 				// Slow path: full comparison for infrequent changes (sources, annotations, status, etc.)
 				message = structuredClone(source);
 			}
@@ -797,6 +813,7 @@
 									{selectedModels}
 									content={message.content}
 									sources={message.sources}
+									outputItems={message.output ?? []}
 									floatingButtons={message?.done &&
 										!readOnly &&
 										($settings?.showFloatingActionButtons ?? true)}

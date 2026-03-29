@@ -16,16 +16,21 @@
 
 	let history = [];
 	let status = null;
+	let lastStatusKey = '';
 
 	$: if (history && history.length > 0) {
 		status = history.at(-1);
 	}
 
-	$: if (
-		statusHistory.length !== history.length ||
-		JSON.stringify(statusHistory) !== JSON.stringify(history)
-	) {
-		history = statusHistory;
+	$: {
+		const nextHistory = Array.isArray(statusHistory) ? statusHistory : [];
+		const last = nextHistory.length > 0 ? nextHistory[nextHistory.length - 1] : null;
+		const nextKey = `${nextHistory.length}:${last?.action ?? ''}:${last?.description ?? ''}:${last?.done ?? ''}:${last?.hidden ?? ''}`;
+
+		if (nextKey !== lastStatusKey) {
+			lastStatusKey = nextKey;
+			history = nextHistory;
+		}
 	}
 </script>
 
