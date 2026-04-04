@@ -132,10 +132,27 @@
 	let eventConfirmationInputValue = '';
 	let eventConfirmationInputType = '';
 	let eventCallback = null;
+	const messageEventQueues: Map<string, Promise<void>> = new Map();
+
+	const enqueueMessageEvent = async (messageId: string, task: () => Promise<void>) => {
+		const previous = messageEventQueues.get(messageId) ?? Promise.resolve();
+		const next = previous
+			.catch(() => {})
+			.then(task)
+			.finally(() => {
+				if (messageEventQueues.get(messageId) === next) {
+					messageEventQueues.delete(messageId);
+				}
+			});
+
+		messageEventQueues.set(messageId, next);
+		await next;
+	};
 
 	let selectedModels = [''];
 	let atSelectedModel: Model | undefined;
 	let selectedModelIds = [];
+	let isChatViewVisible = false;
 	$: if (atSelectedModel !== undefined) {
 		selectedModelIds = [atSelectedModel.id];
 	} else {
@@ -417,7 +434,6 @@
 		console.log(event);
 
 		if (event.chat_id === $chatId) {
-			await tick();
 			let message = history.messages[event.message_id];
 
 			if (message) {
@@ -431,7 +447,15 @@
 						message.statusHistory = [data];
 					}
 				} else if (type === 'chat:completion') {
-					chatCompletionEventHandler(data, message, event.chat_id);
+					await enqueueMessageEvent(event.message_id, async () => {
+						const queuedMessage = history.messages[event.message_id];
+						if (!queuedMessage) {
+							return;
+						}
+						await chatCompletionEventHandler(data, queuedMessage, event.chat_id);
+						history.messages[event.message_id] = queuedMessage;
+					});
+					return;
 				} else if (type === 'chat:tasks:cancel') {
 					if (event.message_id === history.currentId) {
 						taskIds = null;
@@ -962,21 +986,48 @@
 	};
 
 	const onHistoryChange = (history) => {
-		if (history) {
-			clearTimeout(contentsRAF);
-			contentsRAF = setTimeout(() => {
-				getContents();
-				contentsRAF = null;
-			}, 0);
-		} else {
+		if (!history) {
 			artifactContents.set([]);
+			lastArtifactContentKey = '';
+			return;
 		}
+
+		const currentMessage = history.currentId ? history.messages?.[history.currentId] : null;
+		const shouldUpdateArtifacts = $showArtifacts || currentMessage?.done === true;
+
+		if (!shouldUpdateArtifacts) {
+			return;
+		}
+
+		clearTimeout(contentsRAF);
+		const delayMs = currentMessage?.done ? 0 : 150;
+		contentsRAF = setTimeout(() => {
+			getContents();
+			contentsRAF = null;
+		}, delayMs);
 	};
 
 	$: onHistoryChange(history);
+	$: if ($showArtifacts) {
+		onHistoryChange(history);
+	}
+	$: if (history?.currentId && history?.messages?.[history.currentId]?.done === true) {
+		onHistoryChange(history);
+	}
 
 	const getContents = () => {
 		const messages = history ? createMessagesList(history, history.currentId) : [];
+		const contentKey = messages
+			.filter((message) => message?.role !== 'user')
+			.map((message) => `${message?.id ?? ''}:${message?.content?.length ?? 0}`)
+			.join('|');
+
+		if (contentKey === lastArtifactContentKey) {
+			return;
+		}
+
+		lastArtifactContentKey = contentKey;
+
 		let contents = [];
 		messages.forEach((message) => {
 			if (message?.role !== 'user' && message?.content) {
@@ -1024,6 +1075,8 @@
 
 		artifactContents.set(contents);
 	};
+
+	$: isChatViewVisible = createMessagesList(history, history.currentId).length > 0;
 
 	//////////////////////////
 	// Web functions
@@ -1298,6 +1351,10 @@
 
 	const scrollToBottom = async (behavior = 'auto') => {
 		await tick();
+		scrollToBottomImmediate(behavior);
+	};
+
+	const scrollToBottomImmediate = (behavior = 'auto') => {
 		if (messagesContainerElement) {
 			messagesContainerElement.scrollTo({
 				top: messagesContainerElement.scrollHeight,
@@ -1308,11 +1365,12 @@
 
 	let scrollRAF = null;
 	let contentsRAF = null;
+	let lastArtifactContentKey = '';
 	const scheduleScrollToBottom = () => {
 		if (!scrollRAF) {
-			scrollRAF = requestAnimationFrame(async () => {
+			scrollRAF = requestAnimationFrame(() => {
 				scrollRAF = null;
-				await scrollToBottom();
+				scrollToBottomImmediate();
 			});
 		}
 	};
@@ -1728,9 +1786,8 @@
 
 			history.messages[message.id] = message;
 
-			await tick();
 			if (autoScroll) {
-				scrollToBottom();
+				scheduleScrollToBottom();
 			}
 
 			// Fire-and-forget: run chatCompletedHandler for background work
@@ -1748,9 +1805,7 @@
 		}
 
 		console.log(data);
-		await tick();
-
-		if (autoScroll) {
+		if (autoScroll && !done) {
 			scheduleScrollToBottom();
 		}
 	};
@@ -2802,7 +2857,7 @@
 					/>
 
 					<div id="chat-pane" class="flex flex-col flex-auto z-10 w-full @container overflow-auto">
-						{#if ($settings?.landingPageMode === 'chat' && !$selectedFolder) || createMessagesList(history, history.currentId).length > 0}
+						{#if ($settings?.landingPageMode === 'chat' && !$selectedFolder) || isChatViewVisible}
 							<div
 								class=" pb-2.5 flex flex-col justify-between w-full flex-auto overflow-auto h-0 max-w-full z-10 scrollbar-hidden"
 								id="messages-container"

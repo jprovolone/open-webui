@@ -162,6 +162,8 @@ DEFAULT_REASONING_TAGS = [
 ]
 DEFAULT_SOLUTION_TAGS = [('<|begin_of_solution|>', '<|end_of_solution|>')]
 DEFAULT_CODE_INTERPRETER_TAGS = [('<code_interpreter>', '</code_interpreter>')]
+TOOL_CALL_RESULT_PREVIEW_LIMIT = 10000
+RESPONSES_STREAM_EMIT_INTERVAL_MS = 75
 
 
 def output_id(prefix: str) -> str:
@@ -441,10 +443,13 @@ def serialize_output(output: list) -> str:
                     if 'text' in result_output:
                         output_text = result_output.get('text', '')
                         result_text += str(output_text) if not isinstance(output_text, str) else output_text
+                result_length = len(result_text)
+                is_result_truncated = result_length > TOOL_CALL_RESULT_PREVIEW_LIMIT
+                result_preview = result_text[:TOOL_CALL_RESULT_PREVIEW_LIMIT] if is_result_truncated else result_text
                 files = result_item.get('files')
                 embeds = result_item.get('embeds', '')
 
-                content += f'<details type="tool_calls" done="true" id="{call_id}" name="{name}" arguments="{html.escape(json.dumps(arguments))}" result="{html.escape(json.dumps(result_text, ensure_ascii=False))}" files="{html.escape(json.dumps(files)) if files else ""}" embeds="{html.escape(json.dumps(embeds))}">\n<summary>Tool Executed</summary>\n</details>\n'
+                content += f'<details type="tool_calls" done="true" id="{call_id}" name="{name}" arguments="{html.escape(json.dumps(arguments))}" result="{html.escape(json.dumps(result_preview, ensure_ascii=False))}" result_truncated="{"true" if is_result_truncated else "false"}" result_length="{result_length}" files="{html.escape(json.dumps(files)) if files else ""}" embeds="{html.escape(json.dumps(embeds))}">\n<summary>Tool Executed</summary>\n</details>\n'
             else:
                 content += f'<details type="tool_calls" done="false" id="{call_id}" name="{name}" arguments="{html.escape(json.dumps(arguments))}">\n<summary>Executing...</summary>\n</details>\n'
 
@@ -3520,12 +3525,22 @@ async def streaming_chat_response_handler(response, ctx):
                         int(metadata.get('params', {}).get('stream_delta_chunk_size') or 1),
                     )
                     last_delta_data = None
+                    last_delta_emit_at = 0.0
 
-                    async def flush_pending_delta_data(threshold: int = 0):
+                    async def flush_pending_delta_data(threshold: int = 0, force: bool = False):
                         nonlocal delta_count
                         nonlocal last_delta_data
+                        nonlocal last_delta_emit_at
 
-                        if delta_count >= threshold and last_delta_data:
+                        if not last_delta_data:
+                            return
+
+                        elapsed_ms = (time.monotonic() - last_delta_emit_at) * 1000
+                        should_emit = force or (
+                            delta_count >= threshold and elapsed_ms >= RESPONSES_STREAM_EMIT_INTERVAL_MS
+                        )
+
+                        if should_emit:
                             await event_emitter(
                                 {
                                     'type': 'chat:completion',
@@ -3534,6 +3549,7 @@ async def streaming_chat_response_handler(response, ctx):
                             )
                             delta_count = 0
                             last_delta_data = None
+                            last_delta_emit_at = time.monotonic()
 
                     async for line in response.body_iterator:
                         line = line.decode('utf-8', 'replace') if isinstance(line, bytes) else line
@@ -3582,12 +3598,19 @@ async def streaming_chat_response_handler(response, ctx):
                                     )
                                 # Check for Responses API events (type field starts with "response.")
                                 elif data.get('type', '').startswith('response.'):
+                                    response_event_type = data.get('type', '')
                                     output, response_metadata = handle_responses_streaming_event(data, output)
 
-                                    processed_data = {
-                                        'output': full_output(),
-                                        'content': serialize_output(full_output()),
-                                    }
+                                    current_output = full_output()
+                                    processed_data = {'content': serialize_output(current_output)}
+
+                                    include_output_snapshot = response_event_type in (
+                                        'response.completed',
+                                        'response.failed',
+                                    )
+
+                                    if include_output_snapshot:
+                                        processed_data['output'] = current_output
 
                                     # print(data)
                                     # print(processed_data)
@@ -3605,12 +3628,17 @@ async def streaming_chat_response_handler(response, ctx):
                                         processed_data.update(response_metadata)
                                         processed_data.pop('done', None)
 
-                                    await event_emitter(
-                                        {
-                                            'type': 'chat:completion',
-                                            'data': processed_data,
-                                        }
+                                    is_urgent_response_event = include_output_snapshot or bool(
+                                        processed_data.get('error')
                                     )
+
+                                    delta_count += 1
+                                    last_delta_data = processed_data
+
+                                    if is_urgent_response_event:
+                                        await flush_pending_delta_data(force=True)
+                                    else:
+                                        await flush_pending_delta_data(delta_chunk_size)
                                     continue
                                 else:
                                     choices = data.get('choices', [])
@@ -3713,7 +3741,7 @@ async def streaming_chat_response_handler(response, ctx):
                                         # Emit pending tool calls in real-time
                                         if response_tool_calls:
                                             # Flush any pending text first
-                                            await flush_pending_delta_data()
+                                            await flush_pending_delta_data(force=True)
 
                                             # Build pending function_call output items for display
                                             pending_fc_items = []
@@ -3973,7 +4001,7 @@ async def streaming_chat_response_handler(response, ctx):
                             else:
                                 log.debug(f'Error: {e}')
                                 continue
-                    await flush_pending_delta_data()
+                    await flush_pending_delta_data(force=True)
 
                     if output:
                         # Clean up the last message item

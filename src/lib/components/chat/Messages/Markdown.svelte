@@ -26,6 +26,7 @@
 	export let topPadding = false;
 
 	export let sourceIds = [];
+	export let outputItems = [];
 
 	export let onSave = () => {};
 	export let onUpdate = () => {};
@@ -37,8 +38,10 @@
 
 	let tokens = [];
 	let pendingUpdate = null;
+	let pendingTimeout = null;
 	let lastContent = '';
 	let lastParsedContent = '';
+	let parseVersion = 0;
 
 	const options = {
 		throwOnError: false,
@@ -70,26 +73,56 @@
 		tokens = marked.lexer(processed);
 	};
 
-	const updateHandler = (content) => {
-		if (content) {
-			if (done) {
-				cancelAnimationFrame(pendingUpdate);
+	const getStreamingParseDelay = (length) => {
+		if (length >= 120000) return 140;
+		if (length >= 80000) return 110;
+		if (length >= 50000) return 90;
+		if (length >= 25000) return 70;
+		return 50;
+	};
+
+	const clearPendingParsers = () => {
+		cancelAnimationFrame(pendingUpdate);
+		pendingUpdate = null;
+		if (pendingTimeout) {
+			clearTimeout(pendingTimeout);
+			pendingTimeout = null;
+		}
+	};
+
+	const scheduleStreamingParse = (delayMs) => {
+		if (pendingUpdate || pendingTimeout) return;
+		pendingTimeout = setTimeout(() => {
+			pendingTimeout = null;
+			pendingUpdate = requestAnimationFrame(() => {
 				pendingUpdate = null;
 				parseTokens();
-			} else if (!pendingUpdate) {
-				pendingUpdate = requestAnimationFrame(() => {
-					pendingUpdate = null;
+			});
+		}, delayMs);
+	};
+
+	const updateHandler = (content) => {
+		if (content === null || content === undefined) return;
+		const version = ++parseVersion;
+
+		if (done) {
+			clearPendingParsers();
+			queueMicrotask(() => {
+				if (version === parseVersion) {
 					parseTokens();
-				});
-			}
+				}
+			});
+			return;
 		}
+
+		scheduleStreamingParse(getStreamingParseDelay(content.length));
 	};
 
 	$: updateHandler(content);
 
 	// Throttle parsing to once per animation frame while streaming
 	$: onDestroy(() => {
-		cancelAnimationFrame(pendingUpdate);
+		clearPendingParsers();
 	});
 </script>
 
@@ -103,6 +136,7 @@
 		{paragraphTag}
 		{editCodeBlock}
 		{sourceIds}
+		{outputItems}
 		{topPadding}
 		{onTaskClick}
 		{onSourceClick}
