@@ -16,6 +16,7 @@
 	import CheckCircle from '../icons/CheckCircle.svelte';
 	import Image from './Image.svelte';
 	import FullHeightIframe from './FullHeightIframe.svelte';
+	import { settings } from '$lib/stores';
 
 	export let id: string = '';
 	export let attributes: {
@@ -24,13 +25,23 @@
 		name?: string;
 		arguments?: string;
 		result?: string;
+		result_truncated?: string;
+		result_length?: string;
 		files?: string;
 		embeds?: string;
 		done?: string;
 	} = {};
 
+	export let outputItems: any[] = [];
+
 	export let open = false;
+	export let grouped = false;
 	export let className = '';
+
+	const RESULT_PREVIEW_LIMIT = 10000;
+	let expandedResult = false;
+
+	$: if (!open) expandedResult = false;
 	export let buttonClassName =
 		'w-fit text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition';
 
@@ -50,7 +61,7 @@
 			if (typeof parsed === 'object') {
 				return JSON.stringify(parsed, null, 2);
 			} else {
-				return `${JSON.stringify(String(parsed))}`;
+				return String(parsed);
 			}
 		} catch (e) {
 			return str;
@@ -69,18 +80,46 @@
 		}
 	}
 
+	function getFullResultFromOutput(callId: string, items: any[]): string | null {
+		if (!callId || !Array.isArray(items) || items.length === 0) {
+			return null;
+		}
+
+		for (let idx = items.length - 1; idx >= 0; idx--) {
+			const item = items[idx];
+			if (item?.type === 'function_call_output' && item?.call_id === callId) {
+				let text = '';
+				for (const outputPart of item?.output ?? []) {
+					if ('text' in (outputPart ?? {})) {
+						const partText = outputPart?.text;
+						text += typeof partText === 'string' ? partText : String(partText ?? '');
+					}
+				}
+				return text || null;
+			}
+		}
+
+		return null;
+	}
+
 	$: args = decode(attributes?.arguments ?? '');
 	$: result = decode(attributes?.result ?? '');
 	$: files = parseJSONString(decode(attributes?.files ?? ''));
 	$: embeds = parseJSONString(decode(attributes?.embeds ?? ''));
+	$: resultTruncated = attributes?.result_truncated === 'true';
+	$: resultLength = Number(attributes?.result_length ?? 0);
 	$: isDone = attributes?.done === 'true';
 	$: isExecuting = attributes?.done && attributes?.done !== 'true';
 
+	$: fullResult =
+		expandedResult && isDone ? getFullResultFromOutput(attributes?.id ?? '', outputItems) : null;
+	$: effectiveResult = fullResult ?? result;
 	$: parsedArgs = parseArguments(args);
+	$: parsedResult = open ? parseJSONString(effectiveResult) : effectiveResult;
 </script>
 
 <div {id} class={className}>
-	{#if embeds && Array.isArray(embeds) && embeds.length > 0}
+	{#if !grouped && embeds && Array.isArray(embeds) && embeds.length > 0}
 		<!-- Embed Mode: Show iframes without collapsible behavior -->
 		<div class="py-1 w-full cursor-pointer">
 			<div class="w-full text-xs text-gray-500">
@@ -92,8 +131,8 @@
 						src={embed}
 						{args}
 						allowScripts={true}
-						allowForms={true}
-						allowSameOrigin={true}
+						allowForms={$settings?.iframeSandboxAllowForms ?? false}
+						allowSameOrigin={$settings?.iframeSandboxAllowSameOrigin ?? false}
 						allowPopups={true}
 					/>
 				</div>
@@ -131,9 +170,9 @@
 				<!-- Label -->
 				<div class="flex-1 line-clamp-1">
 					<!-- Short label (below md) -->
-					<span class="@md:hidden font-semibold text-black dark:text-white">{attributes.name}</span>
+					<span class="@md:hidden text-black dark:text-white">{attributes.name}</span>
 					<!-- Full label (md and above) -->
-					<span class="hidden @md:inline">
+					<span class="hidden @md:inline font-normal">
 						{#if isDone}
 							<Markdown
 								id={`${componentId}-tool-call-title`}
@@ -200,7 +239,7 @@
 					{/if}
 
 					<!-- Output -->
-					{#if isDone && result}
+					{#if isDone && (result || fullResult)}
 						<div>
 							<div
 								class="text-[10px] uppercase tracking-wider font-medium text-gray-400 dark:text-gray-500 mb-1.5 px-1"
@@ -208,10 +247,33 @@
 								{$i18n.t('Output')}
 							</div>
 							<div class="w-full max-w-none!">
-								<Markdown
-									id={`${componentId}-tool-call-result`}
-									content={`\`\`\`json\n${formatJSONString(result)}\n\`\`\``}
-								/>
+								{#if typeof parsedResult === 'object' && parsedResult !== null}
+									<Markdown
+										id={`${componentId}-tool-call-result`}
+										content={`\`\`\`json\n${JSON.stringify(parsedResult, null, 2)}\n\`\`\``}
+									/>
+								{:else}
+									{@const resultStr = String(parsedResult)}
+									{@const hasPreviewOnly =
+										!expandedResult && (resultTruncated || resultStr.length > RESULT_PREVIEW_LIMIT)}
+									{@const previewText = hasPreviewOnly
+										? resultStr.slice(0, RESULT_PREVIEW_LIMIT)
+										: resultStr}
+									<pre
+										class="text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words font-mono">{previewText}</pre>
+									{#if hasPreviewOnly}
+										<button
+											class="mt-1 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
+											on:click|stopPropagation={() => {
+												expandedResult = true;
+											}}
+										>
+											{$i18n.t('Show all ({{COUNT}} characters)', {
+												COUNT: (resultLength || resultStr.length).toLocaleString()
+											})}
+										</button>
+									{/if}
+								{/if}
 							</div>
 						</div>
 					{/if}
